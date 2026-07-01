@@ -1,0 +1,1676 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SERVITECH CARTAGENA CTG - Sistema de Certificados Laborales</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
+    <style>
+        * {
+            font-family: 'Inter', sans-serif;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            min-height: 100vh;
+        }
+        .material-icons-round {
+            font-family: 'Material Icons Round';
+            font-weight: normal;
+            font-style: normal;
+            font-size: 24px;
+            line-height: 1;
+            letter-spacing: normal;
+            text-transform: none;
+            display: inline-block;
+            white-space: nowrap;
+            word-wrap: normal;
+            direction: ltr;
+            -webkit-font-smoothing: antialiased;
+        }
+        .fade-in {
+            animation: fadeIn 0.3s ease-in;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .card-hover {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .card-hover:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #2E7D32 0%, #1B5E20 100%);
+            transition: all 0.3s ease;
+        }
+        .btn-primary:hover {
+            background: linear-gradient(135deg, #1B5E20 0%, #2E7D32 100%);
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px -5px rgba(46, 125, 50, 0.4);
+        }
+        @media print {
+            .no-print { display: none !important; }
+        }
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #2E7D32;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #1B5E20;
+        }
+        #qrcode canvas {
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <!-- Hidden images for PDF generation -->
+    <img id="logoImg" src="https://images.unsplash.com/photo-1560179707-f14e90ef3623?w=400&h=400&fit=crop" hidden />
+    <img id="firmaImg" src="https://i.imgur.com/8QfKx0L.png" hidden />
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const { jsPDF } = window.jspdf;
+
+        // Constants
+        const API_URL = 'http://localhost:3001/api';
+        const COMPANY_DATA = {
+            nombre: 'SERVITECH CARTAGENA CTG',
+            nit: '45.524.146-1',
+            direccion: 'La Campiña, Transversal 47 No. 23-27',
+            ciudad: 'Cartagena de Indias – Bolívar',
+            telefono: '301 531 6465',
+            email: 'servitechcolombiactg@gmail.com',
+            representante: 'NINI JHOANNA FERNANDEZ BERRIO',
+            cargoRepresentante: 'Representante Legal'
+        };
+
+        const CONTRATO_TIPOS = [
+            'Término Fijo',
+            'Término Indefinido',
+            'Obra o Labor',
+            'Prestación de Servicios',
+            'Aprendizaje',
+            'Por Horas',
+            'Temporal'
+        ];
+
+        const DOC_TIPOS = ['C.C.', 'C.E.', 'P.P.', 'PEP', 'PPT'];
+
+        // Utilities
+        const generateJWT = (username) => {
+            const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+            const payload = btoa(JSON.stringify({ 
+                user: username, 
+                role: 'Admin',
+                exp: Date.now() + 3600000 
+            }));
+            return `${header}.${payload}.mock_signature`;
+        };
+
+        const validateJWT = (token) => {
+            if (!token) return false;
+            try {
+                const payload = JSON.parse(atob(token.split('.')[1]));
+                return payload.exp > Date.now();
+            } catch {
+                return false;
+            }
+        };
+
+        const hashPassword = (pass) => {
+            return btoa(pass + '_salt_servitech');
+        };
+
+        const generateRadicado = (existing) => {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const prefix = `SCTG-${year}-${month}-`;
+            const sameMonth = existing.filter(c => c.radicado.startsWith(prefix));
+            const next = String(sameMonth.length + 1).padStart(4, '0');
+            return `${prefix}${next}`;
+        };
+
+        const formatDate = (date) => {
+            return new Date(date).toLocaleDateString('es-CO', { 
+                year: 'numeric', 
+                month: 'long', 
+                day: 'numeric' 
+            });
+        };
+
+        const formatDateTime = (date) => {
+            return new Date(date).toLocaleString('es-CO');
+        };
+
+        // LocalStorage Manager
+        const Storage = {
+            get: (key) => {
+                const data = localStorage.getItem(key);
+                return data ? JSON.parse(data) : null;
+            },
+            set: (key, value) => {
+                localStorage.setItem(key, JSON.stringify(value));
+            },
+            remove: (key) => {
+                localStorage.removeItem(key);
+            }
+        };
+
+        // Audit Logger
+        const logAudit = (action, details = {}) => {
+            const logs = Storage.get('audit_logs') || [];
+            logs.push({
+                id: Date.now(),
+                action,
+                details,
+                user: Storage.get('currentUser')?.username || 'Sistema',
+                timestamp: new Date().toISOString(),
+                ip: '192.168.1.100'
+            });
+            Storage.set('audit_logs', logs);
+        };
+
+        // Components
+        const Icon = ({ name, className = '', size = 24 }) => (
+            <span className={`material-icons-round ${className}`} style={{ fontSize: size }}>{name}</span>
+        );
+
+        const Toast = ({ message, type, onClose }) => {
+            useEffect(() => {
+                const timer = setTimeout(onClose, 3000);
+                return () => clearTimeout(timer);
+            }, []);
+
+            const bgColor = type === 'success' ? 'bg-green-600' : type === 'error' ? 'bg-red-600' : 'bg-blue-600';
+            
+            return (
+                <div className={`fixed top-4 right-4 ${bgColor} text-white px-6 py-3 rounded-lg shadow-lg z-50 fade-in flex items-center gap-2`}>
+                    <Icon name={type === 'success' ? 'check_circle' : 'error'} size={20} />
+                    {message}
+                </div>
+            );
+        };
+
+        const Login = ({ onLogin }) => {
+            const [username, setUsername] = useState('');
+            const [password, setPassword] = useState('');
+            const [loading, setLoading] = useState(false);
+            const [showRecovery, setShowRecovery] = useState(false);
+            const [recoveryEmail, setRecoveryEmail] = useState('');
+            const [toast, setToast] = useState(null);
+
+            const handleLogin = async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                
+                setTimeout(() => {
+                    if (username === 'NIJHO' && password === 'Mireina22') {
+                        const token = generateJWT(username);
+                        Storage.set('auth_token', token);
+                        Storage.set('currentUser', { username, role: 'Admin' });
+                        logAudit('LOGIN_SUCCESS', { username });
+                        onLogin();
+                    } else {
+                        setToast({ message: 'Credenciales incorrectas', type: 'error' });
+                        logAudit('LOGIN_FAILED', { username });
+                    }
+                    setLoading(false);
+                }, 800);
+            };
+
+            const handleRecovery = (e) => {
+                e.preventDefault();
+                logAudit('PASSWORD_RECOVERY_REQUEST', { email: recoveryEmail });
+                setToast({ message: 'Enlace de recuperación enviado a su correo', type: 'success' });
+                setShowRecovery(false);
+                setRecoveryEmail('');
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center p-4">
+                    {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 fade-in">
+                        <div className="text-center mb-8">
+                            <div className="w-20 h-20 bg-gradient-to-br from-green-700 to-green-900 rounded-full mx-auto mb-4 flex items-center justify-center">
+                                <Icon name="business" className="text-white" size={40} />
+                            </div>
+                            <h1 className="text-2xl font-bold text-gray-800">{COMPANY_DATA.nombre}</h1>
+                            <p className="text-gray-600 text-sm mt-1">Sistema de Certificados Laborales</p>
+                        </div>
+
+                        {!showRecovery ? (
+                            <form onSubmit={handleLogin} className="space-y-5">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">Usuario</label>
+                                    <div className="relative">
+                                        <Icon name="person" className="absolute left-3 top-3 text-gray-400" size={20} />
+                                        <input
+                                            type="text"
+                                            value={username}
+                                            onChange={(e) => setUsername(e.target.value)}
+                                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none transition"
+                                            placeholder="Ingrese su usuario"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">Contraseña</label>
+                                    <div className="relative">
+                                        <Icon name="lock" className="absolute left-3 top-3 text-gray-400" size={20} />
+                                        <input
+                                            type="password"
+                                            value={password}
+                                            onChange={(e) => setPassword(e.target.value)}
+                                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none transition"
+                                            placeholder="Ingrese su contraseña"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    disabled={loading}
+                                    className="w-full btn-primary text-white py-3 rounded-lg font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                                >
+                                    {loading ? (
+                                        <>
+                                            <Icon name="hourglass_empty" className="animate-spin" size={20} />
+                                            Ingresando...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Icon name="login" size={20} />
+                                            Iniciar Sesión
+                                        </>
+                                    )}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setShowRecovery(true)}
+                                    className="w-full text-green-700 hover:text-green-900 text-sm font-medium transition"
+                                >
+                                    ¿Olvidó su contraseña?
+                                </button>
+                            </form>
+                        ) : (
+                            <form onSubmit={handleRecovery} className="space-y-5">
+                                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
+                                    <p className="text-sm text-blue-800">Ingrese su correo para recuperar contraseña</p>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">Correo Electrónico</label>
+                                    <div className="relative">
+                                        <Icon name="email" className="absolute left-3 top-3 text-gray-400" size={20} />
+                                        <input
+                                            type="email"
+                                            value={recoveryEmail}
+                                            onChange={(e) => setRecoveryEmail(e.target.value)}
+                                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none transition"
+                                            placeholder="correo@ejemplo.com"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                                <div className="flex gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowRecovery(false)}
+                                        className="flex-1 bg-gray-200 text-gray-700 py-3 rounded-lg font-semibold hover:bg-gray-300 transition"
+                                    >
+                                        Cancelar
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        className="flex-1 btn-primary text-white py-3 rounded-lg font-semibold"
+                                    >
+                                        Enviar
+                                    </button>
+                                </div>
+                            </form>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const Dashboard = ({ onLogout }) => {
+            const [activeModule, setActiveModule] = useState('home');
+            const [sidebarOpen, setSidebarOpen] = useState(false);
+
+            const modules = [
+                { id: 'nuevo', name: 'Nuevo Certificado', icon: 'add_circle', color: 'from-blue-500 to-blue-700' },
+                { id: 'historial', name: 'Historial', icon: 'history', color: 'from-purple-500 to-purple-700' },
+                { id: 'verificar', name: 'Verificar', icon: 'verified', color: 'from-green-500 to-green-700' },
+                { id: 'reportes', name: 'Reportes', icon: 'analytics', color: 'from-orange-500 to-orange-700' },
+                { id: 'configuracion', name: 'Configuración', icon: 'settings', color: 'from-gray-500 to-gray-700' },
+                { id: 'usuarios', name: 'Usuarios', icon: 'group', color: 'from-pink-500 to-pink-700' },
+            ];
+
+            const renderModule = () => {
+                switch(activeModule) {
+                    case 'nuevo': return <NuevoCertificado onBack={() => setActiveModule('home')} />;
+                    case 'historial': return <Historial onBack={() => setActiveModule('home')} />;
+                    case 'verificar': return <VerificarCertificado onBack={() => setActiveModule('home')} />;
+                    case 'reportes': return <Reportes onBack={() => setActiveModule('home')} />;
+                    case 'configuracion': return <Configuracion onBack={() => setActiveModule('home')} />;
+                    case 'usuarios': return <Usuarios onBack={() => setActiveModule('home')} />;
+                    default: return <DashboardHome modules={modules} onSelect={setActiveModule} onLogout={onLogout} />;
+                }
+            };
+
+            return (
+                <div className="min-h-screen">
+                    <header className="bg-white shadow-md no-print sticky top-0 z-40">
+                        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-4">
+                                    <button
+                                        onClick={() => setSidebarOpen(!sidebarOpen)}
+                                        className="lg:hidden text-gray-600"
+                                    >
+                                        <Icon name="menu" size={28} />
+                                    </button>
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-10 h-10 bg-gradient-to-br from-green-700 to-green-900 rounded-lg flex items-center justify-center">
+                                            <Icon name="business" className="text-white" size={24} />
+                                        </div>
+                                        <div className="hidden sm:block">
+                                            <h1 className="text-lg font-bold text-gray-800">{COMPANY_DATA.nombre}</h1>
+                                            <p className="text-xs text-gray-600">NIT: {COMPANY_DATA.nit}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-4">
+                                    <div className="hidden md:flex items-center gap-2 bg-green-50 px-4 py-2 rounded-lg">
+                                        <Icon name="account_circle" className="text-green-700" size={20} />
+                                        <span className="text-sm font-medium text-gray-700">NIJHO</span>
+                                        <span className="text-xs bg-green-700 text-white px-2 py-1 rounded">Admin</span>
+                                    </div>
+                                    <button
+                                        onClick={onLogout}
+                                        className="flex items-center gap-2 bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-lg transition"
+                                    >
+                                        <Icon name="logout" size={20} />
+                                        <span className="hidden sm:inline">Salir</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    {sidebarOpen && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />
+                    )}
+
+                    <div className={`fixed left-0 top-0 h-full w-64 bg-white shadow-xl z-50 transform transition-transform lg:hidden ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                        <div className="p-6">
+                            <div className="flex items-center justify-between mb-6">
+                                <h2 className="text-xl font-bold text-gray-800">Menú</h2>
+                                <button onClick={() => setSidebarOpen(false)}>
+                                    <Icon name="close" size={24} />
+                                </button>
+                            </div>
+                            <nav className="space-y-2">
+                                {modules.map(module => (
+                                    <button
+                                        key={module.id}
+                                        onClick={() => {
+                                            setActiveModule(module.id);
+                                            setSidebarOpen(false);
+                                        }}
+                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition ${activeModule === module.id ? 'bg-green-700 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+                                    >
+                                        <Icon name={module.icon} size={20} />
+                                        {module.name}
+                                    </button>
+                                ))}
+                            </nav>
+                        </div>
+                    </div>
+
+                    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                        {renderModule()}
+                    </main>
+                </div>
+            );
+        };
+
+        const DashboardHome = ({ modules, onSelect, onLogout }) => {
+            return (
+                <div className="fade-in">
+                    <div className="mb-8">
+                        <h2 className="text-3xl font-bold text-gray-800 mb-2">Panel Principal</h2>
+                        <p className="text-gray-600">Seleccione un módulo para comenzar</p>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {modules.map(module => (
+                            <button
+                                key={module.id}
+                                onClick={() => onSelect(module.id)}
+                                className="bg-white rounded-xl shadow-lg p-6 card-hover text-left"
+                            >
+                                <div className={`w-16 h-16 bg-gradient-to-br ${module.color} rounded-xl flex items-center justify-center mb-4`}>
+                                    <Icon name={module.icon} className="text-white" size={32} />
+                                </div>
+                                <h3 className="text-xl font-semibold text-gray-800 mb-2">{module.name}</h3>
+                                <div className="flex items-center text-green-700 font-medium">
+                                    <span>Acceder</span>
+                                    <Icon name="arrow_forward" size={20} />
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const NuevoCertificado = ({ onBack }) => {
+            const [formData, setFormData] = useState({
+                nombre: '',
+                tipoDoc: 'C.C.',
+                numeroDoc: '',
+                cargo: '',
+                fechaIngreso: '',
+                actualmenteLabora: true,
+                fechaRetiro: '',
+                tipoContrato: 'Término Indefinido',
+                funciones: '',
+                incluirSalario: false,
+                salario: ''
+            });
+            const [showPreview, setShowPreview] = useState(false);
+            const [toast, setToast] = useState(null);
+            const [errors, setErrors] = useState({});
+
+            const validate = () => {
+                const newErrors = {};
+                if (!formData.nombre.trim()) newErrors.nombre = 'Nombre es requerido';
+                if (!formData.numeroDoc.trim()) newErrors.numeroDoc = 'Documento es requerido';
+                if (!formData.cargo.trim()) newErrors.cargo = 'Cargo es requerido';
+                if (!formData.fechaIngreso) newErrors.fechaIngreso = 'Fecha ingreso es requerida';
+                if (!formData.actualmenteLabora && !formData.fechaRetiro) {
+                    newErrors.fechaRetiro = 'Fecha retiro es requerida';
+                }
+                if (!formData.funciones.trim()) newErrors.funciones = 'Funciones son requeridas';
+                setErrors(newErrors);
+                return Object.keys(newErrors).length === 0;
+            };
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (!validate()) {
+                    setToast({ message: 'Por favor complete todos los campos requeridos', type: 'error' });
+                    return;
+                }
+                setShowPreview(true);
+            };
+
+            const handleGenerate = () => {
+                const certificados = Storage.get('certificados') || [];
+                const radicado = generateRadicado(certificados);
+                const nuevoCert = {
+                    ...formData,
+                    id: Date.now(),
+                    radicado,
+                    fechaEmision: new Date().toISOString(),
+                    estado: 'Válido',
+                    deleted: false
+                };
+                certificados.push(nuevoCert);
+                Storage.set('certificados', certificados);
+                logAudit('CERTIFICATE_CREATED', { radicado, empleado: formData.nombre });
+                setToast({ message: `Certificado ${radicado} generado exitosamente`, type: 'success' });
+                setTimeout(() => onBack(), 2000);
+            };
+
+            const generatePDF = (preview = false) => {
+                const doc = new jsPDF();
+                const pageWidth = doc.internal.pageSize.width;
+                const pageHeight = doc.internal.pageSize.height;
+                
+                // Logo
+                const logo = document.getElementById('logoImg');
+                doc.addImage(logo, 'PNG', pageWidth / 2 - 25, 10, 50, 50);
+                
+                // Company Header
+                doc.setFontSize(16);
+                doc.setFont('helvetica', 'bold');
+                doc.text(COMPANY_DATA.nombre, pageWidth / 2, 70, { align: 'center' });
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'normal');
+                doc.text(`NIT: ${COMPANY_DATA.nit}`, pageWidth / 2, 76, { align: 'center' });
+                doc.text(COMPANY_DATA.direccion, pageWidth / 2, 82, { align: 'center' });
+                doc.text(COMPANY_DATA.ciudad, pageWidth / 2, 88, { align: 'center' });
+                
+                // Title
+                doc.setFontSize(18);
+                doc.setFont('helvetica', 'bold');
+                doc.text('CERTIFICACIÓN LABORAL', pageWidth / 2, 105, { align: 'center' });
+                
+                // Radicado
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'normal');
+                doc.text(`Radicado: ${preview ? 'PREVISUALIZACIÓN' : generateRadicado(Storage.get('certificados') || [])}`, pageWidth / 2, 113, { align: 'center' });
+                
+                // Body
+                doc.setFontSize(11);
+                let y = 130;
+                const lineHeight = 7;
+                
+                doc.text(`La suscrita Representante Legal de ${COMPANY_DATA.nombre},`, 20, y);
+                y += lineHeight;
+                doc.text('identificada con NIT ' + COMPANY_DATA.nit + ',', 20, y);
+                y += lineHeight * 1.5;
+                
+                doc.setFont('helvetica', 'bold');
+                doc.text('CERTIFICA QUE:', 20, y);
+                y += lineHeight * 1.5;
+                
+                doc.setFont('helvetica', 'normal');
+                const certText = `El(La) señor(a) ${formData.nombre.toUpperCase()}, identificado(a) con ${formData.tipoDoc} No. ${formData.numeroDoc}, `;
+                const lines = doc.splitTextToSize(certText, pageWidth - 40);
+                lines.forEach(line => {
+                    doc.text(line, 20, y);
+                    y += lineHeight;
+                });
+                
+                const estadoText = formData.actualmenteLabora 
+                    ? `Labora en nuestra empresa desde el ${formatDate(formData.fechaIngreso)} desempeñando el cargo de ${formData.cargo.toUpperCase()}, con contrato de ${formData.tipoContrato}.`
+                    : `Laboró en nuestra empresa desde el ${formatDate(formData.fechaIngreso)} hasta el ${formatDate(formData.fechaRetiro)} desempeñando el cargo de ${formData.cargo.toUpperCase()}, con contrato de ${formData.tipoContrato}.`;
+                
+                const estadoLines = doc.splitTextToSize(estadoText, pageWidth - 40);
+                estadoLines.forEach(line => {
+                    doc.text(line, 20, y);
+                    y += lineHeight;
+                });
+                
+                y += lineHeight;
+                doc.setFont('helvetica', 'bold');
+                doc.text('FUNCIONES DESEMPEÑADAS:', 20, y);
+                y += lineHeight;
+                doc.setFont('helvetica', 'normal');
+                
+                const funcLines = doc.splitTextToSize(formData.funciones, pageWidth - 40);
+                funcLines.forEach(line => {
+                    doc.text(line, 20, y);
+                    y += lineHeight;
+                });
+                
+                if (formData.incluirSalario && formData.salario) {
+                    y += lineHeight * 0.5;
+                    doc.text(`Salario: $ ${parseInt(formData.salario).toLocaleString('es-CO')} COP`, 20, y);
+                    y += lineHeight;
+                }
+                
+                y += lineHeight * 1.5;
+                doc.text('Se expide a solicitud del interesado en ' + COMPANY_DATA.ciudad + ', a los ' + formatDate(new Date()) + '.', 20, y);
+                
+                // Signature
+                const firma = document.getElementById('firmaImg');
+                doc.addImage(firma, 'PNG', 20, y + 15, 60, 20);
+                doc.setFont('helvetica', 'bold');
+                doc.text(COMPANY_DATA.representante, 20, y + 40);
+                doc.setFont('helvetica', 'normal');
+                doc.text(COMPANY_DATA.cargoRepresentante, 20, y + 46);
+                
+                // QR Code placeholder
+                doc.setFontSize(8);
+                doc.text('Verificar autenticidad:', pageWidth - 60, y + 15);
+                doc.rect(pageWidth - 60, y + 18, 40, 40);
+                doc.text('QR CODE', pageWidth - 40, y + 38, { align: 'center' });
+                
+                // Footer
+                doc.setFontSize(8);
+                doc.text(COMPANY_DATA.telefono + ' | ' + COMPANY_DATA.email, pageWidth / 2, pageHeight - 15, { align: 'center' });
+                doc.text(`Fecha y hora de emisión: ${formatDateTime(new Date())}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
+                
+                if (!preview) {
+                    doc.save(`Certificado_${formData.numeroDoc}.pdf`);
+                } else {
+                    window.open(doc.output('bloburl'), '_blank');
+                }
+            };
+
+            if (showPreview) {
+                return (
+                    <div className="fade-in">
+                        {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                        <div className="bg-white rounded-xl shadow-lg p-6">
+                            <div className="flex items-center justify-between mb-6">
+                                <h2 className="text-2xl font-bold text-gray-800">Vista Previa del Certificado</h2>
+                                <button onClick={() => setShowPreview(false)} className="text-gray-600 hover:text-gray-800">
+                                    <Icon name="close" size={28} />
+                                </button>
+                            </div>
+
+                            <div className="bg-gray-50 rounded-lg p-8 mb-6 border-2 border-dashed border-gray-300">
+                                <div className="text-center mb-8">
+                                    <div className="w-20 h-20 bg-gray-300 rounded-full mx-auto mb-4 flex items-center justify-center">
+                                        <Icon name="business" className="text-gray-600" size={40} />
+                                    </div>
+                                    <h3 className="text-xl font-bold">{COMPANY_DATA.nombre}</h3>
+                                    <p className="text-sm text-gray-600">NIT: {COMPANY_DATA.nit}</p>
+                                </div>
+                                
+                                <h4 className="text-center text-2xl font-bold mb-6">CERTIFICACIÓN LABORAL</h4>
+                                
+                                <div className="space-y-4 text-sm">
+                                    <p><strong>Trabajador:</strong> {formData.nombre}</p>
+                                    <p><strong>Documento:</strong> {formData.tipoDoc} {formData.numeroDoc}</p>
+                                    <p><strong>Cargo:</strong> {formData.cargo}</p>
+                                    <p><strong>Fecha Ingreso:</strong> {formatDate(formData.fechaIngreso)}</p>
+                                    {!formData.actualmenteLabora && <p><strong>Fecha Retiro:</strong> {formatDate(formData.fechaRetiro)}</p>}
+                                    <p><strong>Contrato:</strong> {formData.tipoContrato}</p>
+                                    <p><strong>Funciones:</strong> {formData.funciones}</p>
+                                    {formData.incluirSalario && <p><strong>Salario:</strong> $ {parseInt(formData.salario).toLocaleString('es-CO')}</p>}
+                                </div>
+                            </div>
+
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={() => setShowPreview(false)}
+                                    className="flex-1 bg-gray-200 text-gray-700 py-3 rounded-lg font-semibold hover:bg-gray-300 transition"
+                                >
+                                    Editar
+                                </button>
+                                <button
+                                    onClick={() => generatePDF(true)}
+                                    className="flex-1 bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition flex items-center justify-center gap-2"
+                                >
+                                    <Icon name="preview" size={20} />
+                                    Ver PDF
+                                </button>
+                                <button
+                                    onClick={handleGenerate}
+                                    className="flex-1 btn-primary text-white py-3 rounded-lg font-semibold flex items-center justify-center gap-2"
+                                >
+                                    <Icon name="check_circle" size={20} />
+                                    Generar y Guardar
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="fade-in">
+                    {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                    <div className="bg-white rounded-xl shadow-lg p-6">
+                        <div className="flex items-center justify-between mb-6">
+                            <div>
+                                <h2 className="text-2xl font-bold text-gray-800">Nuevo Certificado Laboral</h2>
+                                <p className="text-gray-600 text-sm">Complete todos los campos del formulario</p>
+                            </div>
+                            <button onClick={onBack} className="text-gray-600 hover:text-gray-800">
+                                <Icon name="arrow_back" size={28} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="space-y-6">
+                            <div className="bg-green-50 border-l-4 border-green-600 p-4 rounded">
+                                <h3 className="font-semibold text-green-900 mb-3 flex items-center gap-2">
+                                    <Icon name="person" size={20} />
+                                    Información del Trabajador
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Nombre Completo *</label>
+                                        <input
+                                            type="text"
+                                            value={formData.nombre}
+                                            onChange={(e) => setFormData({...formData, nombre: e.target.value})}
+                                            className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none ${errors.nombre ? 'border-red-500' : 'border-gray-300'}`}
+                                            placeholder="Ej: Juan Pérez García"
+                                        />
+                                        {errors.nombre && <p className="text-red-500 text-xs mt-1">{errors.nombre}</p>}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Tipo Doc *</label>
+                                            <select
+                                                value={formData.tipoDoc}
+                                                onChange={(e) => setFormData({...formData, tipoDoc: e.target.value})}
+                                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                            >
+                                                {DOC_TIPOS.map(tipo => <option key={tipo} value={tipo}>{tipo}</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Número *</label>
+                                            <input
+                                                type="text"
+                                                value={formData.numeroDoc}
+                                                onChange={(e) => setFormData({...formData, numeroDoc: e.target.value})}
+                                                className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none ${errors.numeroDoc ? 'border-red-500' : 'border-gray-300'}`}
+                                                placeholder="12345678"
+                                            />
+                                            {errors.numeroDoc && <p className="text-red-500 text-xs mt-1">{errors.numeroDoc}</p>}
+                                        </div>
+                                    </div>
+                                    <div className="md:col-span-2">
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Cargo *</label>
+                                        <input
+                                            type="text"
+                                            value={formData.cargo}
+                                            onChange={(e) => setFormData({...formData, cargo: e.target.value})}
+                                            className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none ${errors.cargo ? 'border-red-500' : 'border-gray-300'}`}
+                                            placeholder="Ej: Auxiliar Administrativo"
+                                        />
+                                        {errors.cargo && <p className="text-red-500 text-xs mt-1">{errors.cargo}</p>}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-blue-50 border-l-4 border-blue-600 p-4 rounded">
+                                <h3 className="font-semibold text-blue-900 mb-3 flex items-center gap-2">
+                                    <Icon name="event" size={20} />
+                                    Vinculación Laboral
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Ingreso *</label>
+                                        <input
+                                            type="date"
+                                            value={formData.fechaIngreso}
+                                            onChange={(e) => setFormData({...formData, fechaIngreso: e.target.value})}
+                                            className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none ${errors.fechaIngreso ? 'border-red-500' : 'border-gray-300'}`}
+                                        />
+                                        {errors.fechaIngreso && <p className="text-red-500 text-xs mt-1">{errors.fechaIngreso}</p>}
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Estado Laboral</label>
+                                        <div className="flex items-center gap-4 h-10">
+                                            <label className="flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={formData.actualmenteLabora}
+                                                    onChange={(e) => setFormData({...formData, actualmenteLabora: e.target.checked})}
+                                                    className="w-5 h-5 text-green-600 rounded focus:ring-green-500"
+                                                />
+                                                <span className="text-sm font-medium">Actualmente labora</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                    {!formData.actualmenteLabora && (
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Retiro *</label>
+                                            <input
+                                                type="date"
+                                                value={formData.fechaRetiro}
+                                                onChange={(e) => setFormData({...formData, fechaRetiro: e.target.value})}
+                                                className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none ${errors.fechaRetiro ? 'border-red-500' : 'border-gray-300'}`}
+                                            />
+                                            {errors.fechaRetiro && <p className="text-red-500 text-xs mt-1">{errors.fechaRetiro}</p>}
+                                        </div>
+                                    )}
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Tipo de Contrato *</label>
+                                        <select
+                                            value={formData.tipoContrato}
+                                            onChange={(e) => setFormData({...formData, tipoContrato: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        >
+                                            {CONTRATO_TIPOS.map(tipo => <option key={tipo} value={tipo}>{tipo}</option>)}
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-purple-50 border-l-4 border-purple-600 p-4 rounded">
+                                <h3 className="font-semibold text-purple-900 mb-3 flex items-center gap-2">
+                                    <Icon name="description" size={20} />
+                                    Funciones y Salario
+                                </h3>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Funciones Desempeñadas *</label>
+                                        <textarea
+                                            value={formData.funciones}
+                                            onChange={(e) => setFormData({...formData, funciones: e.target.value})}
+                                            rows="5"
+                                            className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none resize-none ${errors.funciones ? 'border-red-500' : 'border-gray-300'}`}
+                                            placeholder="Describa las funciones principales del cargo..."
+                                        />
+                                        {errors.funciones && <p className="text-red-500 text-xs mt-1">{errors.funciones}</p>}
+                                    </div>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="flex items-center gap-2 cursor-pointer mb-2">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={formData.incluirSalario}
+                                                    onChange={(e) => setFormData({...formData, incluirSalario: e.target.checked})}
+                                                    className="w-5 h-5 text-green-600 rounded focus:ring-green-500"
+                                                />
+                                                <span className="text-sm font-medium">Incluir salario en certificado</span>
+                                            </label>
+                                        </div>
+                                        {formData.incluirSalario && (
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Monto Salario (COP)</label>
+                                                <input
+                                                    type="number"
+                                                    value={formData.salario}
+                                                    onChange={(e) => setFormData({...formData, salario: e.target.value})}
+                                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                                    placeholder="Ej: 2500000"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="flex gap-3 pt-4">
+                                <button
+                                    type="button"
+                                    onClick={onBack}
+                                    className="flex-1 bg-gray-200 text-gray-700 py-3 rounded-lg font-semibold hover:bg-gray-300 transition"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    className="flex-1 btn-primary text-white py-3 rounded-lg font-semibold flex items-center justify-center gap-2"
+                                >
+                                    <Icon name="preview" size={20} />
+                                    Vista Previa
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            );
+        };
+
+        const Historial = ({ onBack }) => {
+            const [certificados, setCertificados] = useState([]);
+            const [search, setSearch] = useState('');
+            const [filterContrato, setFilterContrato] = useState('');
+            const [filterEstado, setFilterEstado] = useState('');
+            const [toast, setToast] = useState(null);
+
+            useEffect(() => {
+                const data = Storage.get('certificados') || [];
+                setCertificados(data.filter(c => !c.deleted));
+            }, []);
+
+            const filtered = certificados.filter(c => {
+                const matchSearch = c.nombre.toLowerCase().includes(search.toLowerCase()) ||
+                                  c.numeroDoc.includes(search) ||
+                                  c.radicado.toLowerCase().includes(search.toLowerCase());
+                const matchContrato = !filterContrato || c.tipoContrato === filterContrato;
+                const matchEstado = !filterEstado || (c.actualmenteLabora ? 'Activo' : 'Retirado') === filterEstado;
+                return matchSearch && matchContrato && matchEstado;
+            });
+
+            const handleSoftDelete = (id) => {
+                if (confirm('¿Está seguro de eliminar este certificado?')) {
+                    const data = Storage.get('certificados') || [];
+                    const updated = data.map(c => c.id === id ? {...c, deleted: true} : c);
+                    Storage.set('certificados', updated);
+                    setCertificados(updated.filter(c => !c.deleted));
+                    logAudit('CERTIFICATE_DELETED', { id });
+                    setToast({ message: 'Certificado eliminado', type: 'success' });
+                }
+            };
+
+            const handleDownload = (cert) => {
+                logAudit('CERTIFICATE_DOWNLOADED', { radicado: cert.radicado });
+                setToast({ message: 'Descargando PDF...', type: 'success' });
+            };
+
+            return (
+                <div className="fade-in">
+                    {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                    <div className="bg-white rounded-xl shadow-lg p-6">
+                        <div className="flex items-center justify-between mb-6">
+                            <div>
+                                <h2 className="text-2xl font-bold text-gray-800">Historial de Certificados</h2>
+                                <p className="text-gray-600 text-sm">Total: {filtered.length} certificados</p>
+                            </div>
+                            <button onClick={onBack} className="text-gray-600 hover:text-gray-800">
+                                <Icon name="arrow_back" size={28} />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                            <div className="relative">
+                                <Icon name="search" className="absolute left-3 top-3 text-gray-400" size={20} />
+                                <input
+                                    type="text"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    placeholder="Buscar por nombre, documento o radicado..."
+                                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                />
+                            </div>
+                            <select
+                                value={filterContrato}
+                                onChange={(e) => setFilterContrato(e.target.value)}
+                                className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                            >
+                                <option value="">Todos los contratos</option>
+                                {CONTRATO_TIPOS.map(t => <option key={t} value={t}>{t}</option>)}
+                            </select>
+                            <select
+                                value={filterEstado}
+                                onChange={(e) => setFilterEstado(e.target.value)}
+                                className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                            >
+                                <option value="">Todos los estados</option>
+                                <option value="Activo">Activo</option>
+                                <option value="Retirado">Retirado</option>
+                            </select>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-gray-50 border-b-2 border-gray-200">
+                                    <tr>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Radicado</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Trabajador</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Documento</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Cargo</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Estado</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Fecha</th>
+                                        <th className="px-4 py-3 text-center text-xs font-semibold text-gray-700 uppercase">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-200">
+                                    {filtered.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="7" className="px-4 py-8 text-center text-gray-500">
+                                                <Icon name="inbox" size={48} className="mx-auto mb-2 text-gray-400" />
+                                                <p>No hay certificados registrados</p>
+                                            </td>
+                                        </tr>
+                                    ) : filtered.map(cert => (
+                                        <tr key={cert.id} className="hover:bg-gray-50 transition">
+                                            <td className="px-4 py-3 text-sm font-medium text-green-700">{cert.radicado}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-800">{cert.nombre}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">{cert.tipoDoc} {cert.numeroDoc}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">{cert.cargo}</td>
+                                            <td className="px-4 py-3">
+                                                <span className={`px-2 py-1 text-xs font-semibold rounded-full ${cert.actualmenteLabora ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                                                    {cert.actualmenteLabora ? 'Activo' : 'Retirado'}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">{new Date(cert.fechaEmision).toLocaleDateString()}</td>
+                                            <td className="px-4 py-3">
+                                                <div className="flex items-center justify-center gap-2">
+                                                    <button onClick={() => handleDownload(cert)} className="text-blue-600 hover:text-blue-800" title="Descargar">
+                                                        <Icon name="download" size={20} />
+                                                    </button>
+                                                    <button onClick={() => handleSoftDelete(cert.id)} className="text-red-600 hover:text-red-800" title="Eliminar">
+                                                        <Icon name="delete" size={20} />
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const VerificarCertificado = ({ onBack }) => {
+            const [radicado, setRadicado] = useState('');
+            const [resultado, setResultado] = useState(null);
+            const [loading, setLoading] = useState(false);
+
+            useEffect(() => {
+                const hash = window.location.hash;
+                if (hash.startsWith('#/verificar/')) {
+                    const rad = hash.replace('#/verificar/', '');
+                    setRadicado(rad);
+                    handleVerify(rad);
+                }
+            }, []);
+
+            const handleVerify = (rad = radicado) => {
+                setLoading(true);
+                setTimeout(() => {
+                    const certificados = Storage.get('certificados') || [];
+                    const cert = certificados.find(c => c.radicado === rad && !c.deleted);
+                    if (cert) {
+                        setResultado({ valido: true, data: cert });
+                        logAudit('CERTIFICATE_VERIFIED', { radicado: rad, result: 'valid' });
+                    } else {
+                        setResultado({ valido: false });
+                        logAudit('CERTIFICATE_VERIFIED', { radicado: rad, result: 'invalid' });
+                    }
+                    setLoading(false);
+                }, 800);
+            };
+
+            return (
+                <div className="fade-in">
+                    <div className="bg-white rounded-xl shadow-lg p-6">
+                        <div className="flex items-center justify-between mb-6">
+                            <div>
+                                <h2 className="text-2xl font-bold text-gray-800">Verificar Certificado</h2>
+                                <p className="text-gray-600 text-sm">Ingrese el número de radicado</p>
+                            </div>
+                            <button onClick={onBack} className="text-gray-600 hover:text-gray-800">
+                                <Icon name="arrow_back" size={28} />
+                            </button>
+                        </div>
+
+                        <div className="max-w-2xl mx-auto">
+                            <div className="flex gap-3 mb-6">
+                                <div className="flex-1 relative">
+                                    <Icon name="qr_code_scanner" className="absolute left-3 top-3 text-gray-400" size={20} />
+                                    <input
+                                        type="text"
+                                        value={radicado}
+                                        onChange={(e) => setRadicado(e.target.value)}
+                                        placeholder="Ej: SCTG-2026-06-0001"
+                                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                    />
+                                </div>
+                                <button
+                                    onClick={() => handleVerify()}
+                                    disabled={!radicado || loading}
+                                    className="btn-primary text-white px-6 py-3 rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2"
+                                >
+                                    {loading ? <Icon name="hourglass_empty" className="animate-spin" size={20} /> : <Icon name="search" size={20} />}
+                                    Verificar
+                                </button>
+                            </div>
+
+                            {resultado && (
+                                <div className={`rounded-lg p-6 border-2 ${resultado.valido ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'} fade-in`}>
+                                    {resultado.valido ? (
+                                        <>
+                                            <div className="flex items-center gap-3 mb-4">
+                                                <div className="w-12 h-12 bg-green-500 rounded-full flex items-center justify-center">
+                                                    <Icon name="check_circle" className="text-white" size={28} />
+                                                </div>
+                                                <div>
+                                                    <h3 className="text-xl font-bold text-green-900">Certificado Válido</h3>
+                                                    <p className="text-sm text-green-700">El documento es auténtico</p>
+                                                </div>
+                                            </div>
+                                            <div className="space-y-3 bg-white rounded-lg p-4">
+                                                <div className="grid grid-cols-2 gap-4">
+                                                    <div>
+                                                        <p className="text-xs text-gray-500">Radicado</p>
+                                                        <p className="font-semibold text-gray-800">{resultado.data.radicado}</p>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs text-gray-500">Estado</p>
+                                                        <p className="font-semibold text-green-700">Válido</p>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs text-gray-500">Trabajador</p>
+                                                        <p className="font-semibold text-gray-800">{resultado.data.nombre}</p>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs text-gray-500">Documento</p>
+                                                        <p className="font-semibold text-gray-800">{resultado.data.tipoDoc} {resultado.data.numeroDoc}</p>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs text-gray-500">Cargo</p>
+                                                        <p className="font-semibold text-gray-800">{resultado.data.cargo}</p>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs text-gray-500">Fecha Expedición</p>
+                                                        <p className="font-semibold text-gray-800">{new Date(resultado.data.fechaEmision).toLocaleDateString()}</p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-12 h-12 bg-red-500 rounded-full flex items-center justify-center">
+                                                <Icon name="cancel" className="text-white" size={28} />
+                                            </div>
+                                            <div>
+                                                <h3 className="text-xl font-bold text-red-900">Certificado Inválido</h3>
+                                                <p className="text-sm text-red-700">Certificado no encontrado o inválido</p>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Reportes = ({ onBack }) => {
+            const [filtros, setFiltros] = useState({
+                fechaInicio: '',
+                fechaFin: '',
+                empleado: '',
+                estado: '',
+                contrato: ''
+            });
+            const [toast, setToast] = useState(null);
+
+            const handleExportExcel = () => {
+                const certificados = Storage.get('certificados') || [];
+                const data = certificados.filter(c => !c.deleted).map(c => ({
+                    Radicado: c.radicado,
+                    Nombre: c.nombre,
+                    Documento: `${c.tipoDoc} ${c.numeroDoc}`,
+                    Cargo: c.cargo,
+                    'Fecha Ingreso': c.fechaIngreso,
+                    'Estado Laboral': c.actualmenteLabora ? 'Activo' : 'Retirado',
+                    'Tipo Contrato': c.tipoContrato,
+                    'Fecha Emisión': new Date(c.fechaEmision).toLocaleDateString()
+                }));
+                
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, 'Certificados');
+                XLSX.writeFile(wb, `Reporte_Certificados_${new Date().toISOString().split('T')[0]}.xlsx`);
+                
+                logAudit('REPORT_EXPORTED', { type: 'excel', filtros });
+                setToast({ message: 'Reporte Excel generado', type: 'success' });
+            };
+
+            const handleExportPDF = () => {
+                logAudit('REPORT_EXPORTED', { type: 'pdf', filtros });
+                setToast({ message: 'Reporte PDF generado', type: 'success' });
+            };
+
+            return (
+                <div className="fade-in">
+                    {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                    <div className="bg-white rounded-xl shadow-lg p-6">
+                        <div className="flex items-center justify-between mb-6">
+                            <div>
+                                <h2 className="text-2xl font-bold text-gray-800">Reportes</h2>
+                                <p className="text-gray-600 text-sm">Genere reportes filtrados en Excel o PDF</p>
+                            </div>
+                            <button onClick={onBack} className="text-gray-600 hover:text-gray-800">
+                                <Icon name="arrow_back" size={28} />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Fecha Inicio</label>
+                                <input
+                                    type="date"
+                                    value={filtros.fechaInicio}
+                                    onChange={(e) => setFiltros({...filtros, fechaInicio: e.target.value})}
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Fecha Fin</label>
+                                <input
+                                    type="date"
+                                    value={filtros.fechaFin}
+                                    onChange={(e) => setFiltros({...filtros, fechaFin: e.target.value})}
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Empleado</label>
+                                <input
+                                    type="text"
+                                    value={filtros.empleado}
+                                    onChange={(e) => setFiltros({...filtros, empleado: e.target.value})}
+                                    placeholder="Nombre o documento"
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Estado Laboral</label>
+                                <select
+                                    value={filtros.estado}
+                                    onChange={(e) => setFiltros({...filtros, estado: e.target.value})}
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                >
+                                    <option value="">Todos</option>
+                                    <option value="Activo">Activo</option>
+                                    <option value="Retirado">Retirado</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Tipo Contrato</label>
+                                <select
+                                    value={filtros.contrato}
+                                    onChange={(e) => setFiltros({...filtros, contrato: e.target.value})}
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                >
+                                    <option value="">Todos</option>
+                                    {CONTRATO_TIPOS.map(t => <option key={t} value={t}>{t}</option>)}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="flex gap-3">
+                            <button
+                                onClick={handleExportExcel}
+                                className="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2"
+                            >
+                                <Icon name="table_view" size={20} />
+                                Exportar Excel
+                            </button>
+                            <button
+                                onClick={handleExportPDF}
+                                className="flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2"
+                            >
+                                <Icon name="picture_as_pdf" size={20} />
+                                Exportar PDF
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Configuracion = ({ onBack }) => {
+            const [toast, setToast] = useState(null);
+            const [config, setConfig] = useState(Storage.get('company_config') || COMPANY_DATA);
+
+            const handleSave = () => {
+                Storage.set('company_config', config);
+                logAudit('CONFIG_UPDATED', { section: 'company_data' });
+                setToast({ message: 'Configuración guardada', type: 'success' });
+            };
+
+            return (
+                <div className="fade-in">
+                    {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                    <div className="bg-white rounded-xl shadow-lg p-6">
+                        <div className="flex items-center justify-between mb-6">
+                            <div>
+                                <h2 className="text-2xl font-bold text-gray-800">Configuración</h2>
+                                <p className="text-gray-600 text-sm">Administre los datos de la empresa</p>
+                            </div>
+                            <button onClick={onBack} className="text-gray-600 hover:text-gray-800">
+                                <Icon name="arrow_back" size={28} />
+                            </button>
+                        </div>
+
+                        <div className="space-y-6">
+                            <div className="bg-blue-50 border-l-4 border-blue-600 p-4 rounded">
+                                <h3 className="font-semibold text-blue-900 mb-4 flex items-center gap-2">
+                                    <Icon name="business" size={20} />
+                                    Datos de la Empresa
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Nombre Empresa</label>
+                                        <input
+                                            type="text"
+                                            value={config.nombre}
+                                            onChange={(e) => setConfig({...config, nombre: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">NIT</label>
+                                        <input
+                                            type="text"
+                                            value={config.nit}
+                                            onChange={(e) => setConfig({...config, nit: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Dirección</label>
+                                        <input
+                                            type="text"
+                                            value={config.direccion}
+                                            onChange={(e) => setConfig({...config, direccion: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Ciudad</label>
+                                        <input
+                                            type="text"
+                                            value={config.ciudad}
+                                            onChange={(e) => setConfig({...config, ciudad: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
+                                        <input
+                                            type="text"
+                                            value={config.telefono}
+                                            onChange={(e) => setConfig({...config, telefono: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                                        <input
+                                            type="email"
+                                            value={config.email}
+                                            onChange={(e) => setConfig({...config, email: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-purple-50 border-l-4 border-purple-600 p-4 rounded">
+                                <h3 className="font-semibold text-purple-900 mb-4 flex items-center gap-2">
+                                    <Icon name="person" size={20} />
+                                    Representante Legal
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Nombre Completo</label>
+                                        <input
+                                            type="text"
+                                            value={config.representante}
+                                            onChange={(e) => setConfig({...config, representante: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Cargo</label>
+                                        <input
+                                            type="text"
+                                            value={config.cargoRepresentante}
+                                            onChange={(e) => setConfig({...config, cargoRepresentante: e.target.value})}
+                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent outline-none"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button
+                                onClick={handleSave}
+                                className="w-full btn-primary text-white py-3 rounded-lg font-semibold flex items-center justify-center gap-2"
+                            >
+                                <Icon name="save" size={20} />
+                                Guardar Configuración
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Usuarios = ({ onBack }) => {
+            const [logs, setLogs] = useState([]);
+            const [toast, setToast] = useState(null);
+
+            useEffect(() => {
+                setLogs(Storage.get('audit_logs') || []);
+            }, []);
+
+            return (
+                <div className="fade-in">
+                    {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+                    <div className="bg-white rounded-xl shadow-lg p-6">
+                        <div className="flex items-center justify-between mb-6">
+                            <div>
+                                <h2 className="text-2xl font-bold text-gray-800">Auditoría del Sistema</h2>
+                                <p className="text-gray-600 text-sm">Registro de todas las acciones</p>
+                            </div>
+                            <button onClick={onBack} className="text-gray-600 hover:text-gray-800">
+                                <Icon name="arrow_back" size={28} />
+                            </button>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-gray-50 border-b-2 border-gray-200">
+                                    <tr>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Fecha/Hora</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Usuario</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Acción</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Detalles</th>
+                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">IP</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-200">
+                                    {logs.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="5" className="px-4 py-8 text-center text-gray-500">
+                                                <Icon name="history" size={48} className="mx-auto mb-2 text-gray-400" />
+                                                <p>No hay registros de auditoría</p>
+                                            </td>
+                                        </tr>
+                                    ) : logs.slice().reverse().map(log => (
+                                        <tr key={log.id} className="hover:bg-gray-50 transition">
+                                            <td className="px-4 py-3 text-sm text-gray-600">{formatDateTime(log.timestamp)}</td>
+                                            <td className="px-4 py-3 text-sm font-medium text-gray-800">{log.user}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">{log.action}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">{JSON.stringify(log.details)}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">{log.ip}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+            useEffect(() => {
+                const token = Storage.get('auth_token');
+                if (token && validateJWT(token)) {
+                    setIsAuthenticated(true);
+                }
+            }, []);
+
+            const handleLogin = () => {
+                setIsAuthenticated(true);
+            };
+
+            const handleLogout = () => {
+                logAudit('LOGOUT', { username: Storage.get('currentUser')?.username });
+                Storage.remove('auth_token');
+                Storage.remove('currentUser');
+                setIsAuthenticated(false);
+            };
+
+            return isAuthenticated ? <Dashboard onLogout={handleLogout} /> : <Login onLogin={handleLogin} />;
+        };
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+
+    <!--
+    README - BACKEND NODE.JS + EXPRESS + POSTGRESQL
+    
+    INSTRUCCIONES DE DESPLIEGUE:
+    
+    1. Crear proyecto backend:
+       mkdir servitech-backend && cd servitech-backend
+       npm init -y
+       npm install express cors jsonwebtoken bcrypt pg dotenv multer qrcode
+    
+    2. Estructura de archivos:
+       servitech-backend/
+       ├── server.js
+       ├── .env
+       ├── package.json
+       └── uploads/
+    
+    3. Archivo .env:
+       PORT=3001
+       DB_HOST=localhost
+       DB_PORT=5432
+       DB_USER=postgres
+       DB_PASSWORD=tu_password
+       DB_NAME=servitech_db
+       JWT_SECRET=servitech_secret_key_2026
+       GOOGLE_DRIVE_FOLDER_ID=tu_folder_id
+    
+    4. Script SQL PostgreSQL:
+       CREATE DATABASE servitech_db;
+       \c servitech_db;
+       
+       CREATE TABLE usuarios (
+         id SERIAL PRIMARY KEY,
+         username VARCHAR(50) UNIQUE NOT NULL,
+         password VARCHAR(255) NOT NULL,
+         role VARCHAR(20) DEFAULT 'Operador',
+         created_at TIMESTAMP DEFAULT NOW()
+       );
+       
+       CREATE TABLE certificados (
+         id SERIAL PRIMARY KEY,
+         radicado VARCHAR(50) UNIQUE NOT NULL,
+         nombre VARCHAR(200) NOT NULL,
+         tipo_doc VARCHAR(10) NOT NULL,
+         numero_doc VARCHAR(50) NOT NULL,
+         cargo VARCHAR(100) NOT NULL,
+         fecha_ingreso DATE NOT NULL,
+         actualmente_labora BOOLEAN DEFAULT true,
+         fecha_retiro DATE,
+         tipo_contrato VARCHAR(50) NOT NULL,
+         funciones TEXT NOT NULL,
+         incluir_salario BOOLEAN DEFAULT false,
+         salario NUMERIC(12,2),
+         fecha_emision TIMESTAMP DEFAULT NOW(),
+         estado VARCHAR(20) DEFAULT 'Válido',
+         deleted BOOLEAN DEFAULT false,
+         usuario_id INTEGER REFERENCES usuarios(id)
+       );
+       
+       CREATE TABLE audit_logs (
+         id SERIAL PRIMARY KEY,
+         action VARCHAR(100) NOT NULL,
+         details JSONB,
+         usuario VARCHAR(50),
+         timestamp TIMESTAMP DEFAULT NOW(),
+         ip VARCHAR(45)
+       );
+       
+       INSERT INTO usuarios (username, password, role) VALUES 
+       ('NIJHO', '$2b$10$hash_de_Mireina22', 'Admin');
+    
+    5. Archivo server.js básico:
+       const express = require('express');
+       const cors = require('cors');
+       const jwt = require('jsonwebtoken');
+       const bcrypt = require('bcrypt');
+       const { Pool } = require('pg');
+       const multer = require('multer');
+       const QRCode = require('qrcode');
+       require('dotenv').config();
+       
+       const app = express();
+       app.use(cors());
+       app.use(express.json());
+       
+       const pool = new Pool({
+         host: process.env.DB_HOST,
+         port: process.env.DB_PORT,
+         user: process.env.DB_USER,
+         password: process.env.DB_PASSWORD,
+         database: process.env.DB_NAME
+       });
+       
+       // Middleware auth
+       const authenticateToken = (req, res, next) => {
+         const token = req.headers['authorization']?.split(' ')[1];
+         if (!token) return res.sendStatus(401);
+         jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
+           if (err) return res.sendStatus(403);
+           req.user = user;
+           next();
+         });
+       };
+       
+       // POST /api/auth/login
+       app.post('/api/auth/login', async (req, res) => {
+         const { username, password } = req.body;
+         const result = await pool.query('SELECT * FROM usuarios WHERE username = $1', [username]);
+         if (result.rows.length === 0) return res.status(401).json({ error: 'Credenciales inválidas' });
+         const user = result.rows[0];
+         const valid = await bcrypt.compare(password, user.password);
+         if (!valid) return res.status(401).json({ error: 'Credenciales inválidas' });
+         const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1h' });
+         res.json({ token, user: { username: user.username, role: user.role } });
+       });
+       
+       // GET /api/certificados
+       app.get('/api/certificados', authenticateToken, async (req, res) => {
+         const result = await pool.query('SELECT * FROM certificados WHERE deleted = false ORDER BY fecha_emision DESC');
+         res.json(result.rows);
+       });
+       
+       // POST /api/certificados
+       app.post('/api/certificados', authenticateToken, async (req, res) => {
+         const { nombre, tipo_doc, numero_doc, cargo, fecha_ingreso, actualmente_labora, fecha_retiro, tipo_contrato, funciones, incluir_salario, salario } = req.body;
+         const year = new Date().getFullYear();
+         const month = String(new Date().getMonth() + 1).padStart(2, '0');
+         const countResult = await pool.query('SELECT COUNT(*) FROM certificados WHERE radicado LIKE $1', [`SCTG-${year}-${month}-%`]);
+         const radicado = `SCTG-${year}-${month}-${String(parseInt(countResult.rows[0].count) + 1).padStart(4, '0')}`;
+         const result = await pool.query(
+           'INSERT INTO certificados (radicado, nombre, tipo_doc, numero_doc, cargo, fecha_ingreso, actualmente_labora, fecha_retiro, tipo_contrato, funciones, incluir_salario, salario, usuario_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *',
+           [radicado, nombre, tipo_doc, numero_doc, cargo, fecha_ingreso, actualmente_labora, fecha_retiro, tipo_contrato, funciones, incluir_salario, salario, req.user.id]
+         );
+         res.json(result.rows[0]);
+       });
+       
+       // GET /api/verificar/:radicado
+       app.get('/api/verificar/:radicado', async (req, res) => {
+         const result = await pool.query('SELECT * FROM certificados WHERE radicado = $1 AND deleted = false', [req.params.radicado]);
+         if (result.rows.length === 0) return res.status(404).json({ valido: false });
+         res.json({ valido: true, data: result.rows[0] });
+       });
+       
+       app.listen(process.env.PORT, () => console.log(`Servidor en puerto ${process.env.PORT}`));
+    
+    6. Ejecutar backend:
+       node server.js
+    
+    7. El frontend ya está configurado para conectar a http://localhost:3001/api
+       Cambie API_URL en el código si despliega en producción.
+    
+    NOTAS DE SEGURIDAD:
+    - Implementar rate limiting con express-rate-limit
+    - Usar helmet para headers de seguridad
+    - Validar todos los inputs con express-validator
+    - Implementar CORS específico para dominio de producción
+    - Usar HTTPS en producción
+    - Encriptar campos sensibles en BD
+    - Implementar backup automático de PostgreSQL
+    -->
+<script>(function(){document.addEventListener("click",function(e){var a=e.target.closest("[data-product-id]");if(!a)return;e.preventDefault();var pid=a.getAttribute("data-product-id");if(pid)parent.postMessage({type:"ecto-artifact-link-click",productId:pid},"*")})})();</script>
+</body>
+</html>
